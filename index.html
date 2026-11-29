@@ -293,7 +293,7 @@ function markServiceReceived(service) {
 const status = item => receivedFromService(item.service) ? 'returned' : item.service?.state ?? (item.sale ? 'sold' : 'available');
 const inStock = item => !item.sale || status(item) === 'returned';
 const activeSale = item => item.sale && status(item) !== 'returned' && item.service?.reason !== '退货';
-const needsTracking = item => activeSale(item) && !String(item.sale.tracking ?? '').trim();
+const needsTracking = item => activeSale(item) && String(item.sale.channel ?? '').trim() !== '自提' && !String(item.sale.tracking ?? '').trim();
 const imeiPattern = /^\d{15}$/;
 const itemNumberPattern = /^\d{4}$|^\d{20}$/;
 const itemCode = value => String(value ?? '').slice(-4);
@@ -428,7 +428,8 @@ function pickupFreight(service) {
 function saleCharges(item) {
   const original = originalExchangeRecord(item.sale);
   const originalSale = original?.sale ?? item.sale.originalSale;
-  const {rate:freight,region} = regionalFreight(originalSale?.address || item.sale.address);
+  const {rate:regionalRate,region} = regionalFreight(originalSale?.address || item.sale.address);
+  const freight = String(originalSale?.channel ?? item.sale.channel ?? '').trim() === '自提' ? 0 : regionalRate;
   const exchange = Boolean(item.sale.exchangeFor) || item.service?.reason === '换货';
   const refund = item.service?.reason === '退货' || (status(item) === 'returned' && item.service.reason !== '换货');
   const repair = item.service?.reason === '维修';
@@ -440,7 +441,7 @@ function saleCharges(item) {
   const channel = originalSale?.channel ?? item.sale.channel;
   const price = salePrice(item.sale);
   const effective = activeSale(item);
-  const fee = !effective || String(channel ?? '').trim() === '代发' ? 0 : Math.round(price * 16 / 1000);
+  const fee = !effective || ['代发','自提'].includes(String(channel ?? '').trim()) ? 0 : Math.round(price * 16 / 1000);
   const net = (effective ? price-item.cost-fee : 0) - freight - serviceFreight;
   return {fee,freight,region,resend,exchangePickup,returnPickup,serviceFreight,net,exchange,refund,effective};
 }
@@ -763,6 +764,9 @@ function renderExchangeOriginals() {
 function syncExchangeSale() {
   const fields = $('form').elements;
   const exchange = fields.namedItem('saleChannel').value === '换货';
+  const pickup = fields.namedItem('saleChannel').value === '自提';
+  fields.namedItem('tracking').closest('label').hidden = pickup;
+  fields.namedItem('saleAddress').closest('label').hidden = pickup;
   const panel = $('exchangeSalePick');
   panel.hidden = !exchange;
   panel.disabled = !exchange;
@@ -838,7 +842,7 @@ function openForm(next,item) {
     const original = sale?.exchangeFor ? originalExchangeRecord(sale) : null;
     html += field('date','出库日期',sale?.date || today(),'required','date') +
       `<label><span id="salePriceLabel">售价（元）</span><input name="price" type="number" inputmode="decimal" min="0" max="999999999.99" step="0.01" required value="${sale ? sale.price/100 : ''}"></label>` +
-      customChoice('saleChannel','销售渠道',['','闲鱼','代发','换货'],sale?.channel,'') +
+      customChoice('saleChannel','销售渠道',['','闲鱼','代发','换货','自提'],sale?.channel,'') +
       field('tracking','单号',sale?.tracking) +
       `<label class="wide">收货地址<textarea name="saleAddress" rows="3" placeholder="可粘贴收件人、手机号和详细地址，请包含省份或直辖市">${escape(deliveryAddress(sale))}</textarea></label>` +
       `<fieldset class="wide exchange-pick" id="exchangeSalePick" hidden disabled><legend>关联原出库单</legend>
