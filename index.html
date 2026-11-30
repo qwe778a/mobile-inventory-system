@@ -90,6 +90,7 @@
 <div class="hub-options">
   <button class="hub-option" id="openInventory"><span><strong>拍机堂</strong><small>管理库存、入库、出库与售后</small></span><span class="arrow" aria-hidden="true">›</span></button>
   <button class="hub-option" id="openDropship"><span><strong>代发</strong><small>管理代发订单、发货状态与利润</small></span><span class="arrow" aria-hidden="true">›</span></button>
+  <button class="hub-option" id="openRoi" type="button"><span><strong>每日投产比</strong><small>查看支出、销售额与利润</small></span><span class="arrow" aria-hidden="true">›</span></button>
   <button class="hub-option" id="openExpenses" type="button"><span><strong>超擦支出</strong><small>记录每日金额，查看每月总支出</small></span><span class="arrow" aria-hidden="true">›</span></button>
   <button class="hub-option" id="openPayments" type="button"><span><strong>货款明细</strong><small>录入货款，查看明细和合计</small></span><span class="arrow" aria-hidden="true">›</span></button>
   <button class="hub-option" id="backup" type="button"><span><strong>数据备份</strong><small>导出或恢复四个模块的数据</small></span><span class="arrow" aria-hidden="true">›</span></button>
@@ -131,6 +132,7 @@
   <section id="dropLogs" aria-labelledby="dropLogsHeading" hidden><h2 id="dropLogsHeading">操作日志</h2><ul id="dropLogRows" class="drop-log"></ul></section>
 </div>
 </main>
+<main id="roi" hidden><header><div class="inventory-title"><button type="button" data-home>首页</button><h1 tabindex="-1">每日投产比</h1></div></header><article><label>选择日期<input type="date" id="roiDate"></label><p class="muted">按出库日期统计拍机堂订单；投产比 = 销售额 ÷ 超擦支出。</p><div id="roiResult" aria-live="polite"></div></article></main>
 <main id="expenses" hidden>
 <header><div class="inventory-title"><button type="button" data-home>首页</button><h1 tabindex="-1">超擦支出</h1></div></header>
 <section class="hero expense-summary" aria-label="月度支出汇总">
@@ -1516,7 +1518,7 @@ tab(page);
   }
 
   function showModule(id) {
-    for (const panel of ['hub','inventory','dropship','expenses','payments']) $(panel).hidden = panel !== id;
+    for (const panel of ['hub','inventory','dropship','expenses','payments','roi']) $(panel).hidden = panel !== id;
     $('inventoryNav').hidden = id !== 'inventory';
     if (id === 'dropship') setSidebar(false);
     window.scrollTo(0,0);
@@ -1675,6 +1677,25 @@ tab(page);
     $('expenseDays').querySelector(`[data-expense-date="${expenseDate}"]`)?.focus();
   }
 
+  function renderRoi() {
+    const day = $('roiDate').value;
+    const result = $('roiResult');
+    try {
+      if (storageError) throw Error('库存数据读取失败');
+      const expenses = readExpenses();
+      const expense = expenses[day];
+      const records = [...items,...archivedSales()].filter(item => item.sale?.date === day);
+      const entries = outboundGroups(records);
+      const sales = entries.flatMap(entry => entry.rows);
+      const revenue = sales.filter(activeSale).reduce((sum,item) => sum + salePrice(item.sale),0);
+      const profit = sales.reduce((sum,item) => sum + saleCharges(item).net,0);
+      const missing = expense === undefined;
+      const roi = missing || expense === 0 ? '暂无（支出未填写或为零）' : (revenue / expense).toFixed(2);
+      result.innerHTML = '<p>当日销售额：<strong>'+money(revenue)+'</strong></p><p>实际利润：<strong>'+money(profit)+'</strong></p><p>超擦支出：<strong>'+(missing ? '未填写' : money(expense))+'</strong></p><p>投产比：<strong>'+roi+'</strong></p><p>扣除超擦支出后的利润：<strong>'+(missing ? '请先填写当日支出' : money(profit-expense))+'</strong></p>';
+    } catch (error) { result.textContent = '无法计算，请检查数据：'+error.message; }
+  }
+  $('openRoi').onclick = () => { $('roiDate').value = today(); renderRoi(); showModule('roi'); };
+  $('roiDate').onchange = renderRoi;
   $('openExpenses').onclick = () => {
     const now = new Date();
     expenseMonth = new Date(now.getFullYear(),now.getMonth(),1);
