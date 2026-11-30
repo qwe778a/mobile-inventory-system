@@ -1431,7 +1431,7 @@ $('batchForm').onsubmit = event => {
     used.add(row.imei);
     next.push({id:crypto.randomUUID(),model:row.model,capacity:row.capacity,imei:row.imei,
       serial:itemCode(row.serial),cost:Math.round(Number(row.cost)*100),channel:'拍机堂',
-      inbound:today(),problem:false,note:''});
+      inbound:today(),problem:false,notArrived:true,note:''});
   }
   try {
     save([...items,...next],'批量入库','共 '+next.length+' 台');
