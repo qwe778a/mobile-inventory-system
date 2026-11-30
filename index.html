@@ -501,7 +501,7 @@ function card(item, showProfit = page === 'profit') {
     if (!item.sale && !item.history?.length) buttons += action('删除','deleteDevice',item,'danger');
   }
   if (page === 'stock') {
-    buttons += action('维修','stockRepair',item) + action('分配颜色','stockColor',item) +
+    buttons += action(item.notArrived ? '归入现货' : '归入未到货','stockArrival',item) + action('维修','stockRepair',item) + action('分配颜色','stockColor',item) +
       action(item.problem === true ? '取消问题机' : '标记问题机','stockProblem',item);
   }
   if (page === 'sold') {
@@ -626,7 +626,11 @@ function render() {
     <button type="button" class="batch-tracking-trigger" data-batch-tracking>一键填入单号</button>
   </div>` : '';
   if (page === 'stock' && !storageError) {
-    records.innerHTML = renderStockGroups(regular,cost,Boolean(query));
+    const present = regular.filter(entry => !entry.item.notArrived);
+    const pending = regular.filter(entry => entry.item.notArrived === true);
+    records.innerHTML = [['现货',present],['未到货',pending]].map(([label,group]) => `<details class="stock-group" data-stock-group="${label}"${openStockGroups.has(label) || (query && group.length) ? ' open' : ''}><summary>${label} · ${group.length} 台</summary>${label === '现货' ? renderStockGroups(group,cost,Boolean(query)) : (group.length ? renderRecordGroups(group,cost) : '<p class="muted">暂无记录</p>')}</details>`).join('');
+  } else if (page === 'service' && !storageError) {
+    records.innerHTML = [['售后处理中',regular.filter(e => e.item.service?.state === 'open')],['售后已处理',regular.filter(e => e.item.service?.state !== 'open')]].map(([label,group]) => `<details class="stock-group" data-stock-group="${label}"${openStockGroups.has(label) || (query && group.length) ? ' open' : ''}><summary>${label} · ${group.length} 单</summary>${group.length ? renderRecordGroups(group,cost) : '<p class="muted">暂无记录</p>'}</details>`).join('');
   } else {
     records.innerHTML = (pendingSection + renderRecordGroups(regular,cost)) || '<p class="empty">'+
       (storageError ? '本机数据无法读取，请从有效备份恢复。' : profitDay ? '当天暂无符合条件的出库记录。' : '暂无符合条件的记录。')+'</p>';
@@ -1062,6 +1066,15 @@ $('records').addEventListener('click',event => {
     if (!item || !inStock(item)) return;
     $('stockRepairForm').reset(); $('stockRepairNotice').textContent = '';
     $('stockRepairDialog').dataset.id = item.id; $('stockRepairDialog').showModal(); return;
+  }
+  if (command === 'stockArrival') {
+    if (!item || !inStock(item)) return;
+    try {
+      const notArrived = item.notArrived !== true;
+      save(items.map(row => row.id === item.id ? {...row,notArrived} : row),notArrived ? '标记未到货' : '标记现货',describeItem(item));
+      openStockGroups.add(notArrived ? '未到货' : '现货'); render();
+    } catch (error) { alert(error.message); }
+    return;
   }
   if (command === 'stockColor') {
     if (!item) return;
