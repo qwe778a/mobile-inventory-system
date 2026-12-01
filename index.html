@@ -108,7 +108,7 @@
   </div>
   <div class="metrics" id="metrics"></div>
 </section>
-<div class="row"><h2 id="heading"></h2><button class="primary" id="add"></button><button id="batchInboundOpen" type="button" hidden>一键入库</button></div>
+<div class="row"><h2 id="heading"></h2><button class="primary" id="add"></button><button id="batchInboundOpen" type="button" hidden>一键入库</button><button id="stockLookupOpen" type="button" hidden>库存查询</button></div>
 <div class="filters">
 <label class="wide">搜索<span class="search-input">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
@@ -248,6 +248,13 @@
   </form>
 </dialog>
 <dialog id="editor"><h2 id="formTitle"></h2><form id="form"><div id="fields" class="fields"></div><output id="notice" role="alert"></output><div class="actions"><button class="primary">保存</button><button type="button" id="cancel">取消</button></div></form></dialog>
+<dialog id="stockLookup"><h2>图片查询库存</h2>
+<p>选择只包含物品编码的图片，识别后请核对；长编号按后四位查询。范围包括现货和未到货。</p>
+<label>选择图片<input id="stockLookupImage" type="file" accept="image/*"></label>
+<p id="stockLookupStatus" role="status"></p>
+<label>核对识别结果（可修改或手动输入，每行一个编码）<textarea id="stockLookupText" rows="8" placeholder="例如：&#10;2089&#10;60142"></textarea></label>
+<div class="actions"><button id="stockLookupRun" class="primary" type="button">查询库存</button><button id="stockLookupClose" type="button">关闭</button></div>
+<div id="stockLookupResults" aria-live="polite"></div></dialog>
 <dialog id="batchInbound"><h2>一键入库</h2>
 <p>上传表格图片，核对识别出的 IMEI、成本和物品编号。默认型号为原机、容量为 128，进货渠道为拍机堂。</p>
 <label>表格图片<input id="batchImage" type="file" accept="image/*"></label>
@@ -585,6 +592,7 @@ function render() {
   const addLabel = {stock:'＋ 入库',inbound:'＋ 录入',sold:'＋ 直接出库'};
   $('add').hidden = !addLabel[page];
   $('batchInboundOpen').hidden = page !== 'inbound';
+  $('stockLookupOpen').hidden = page !== 'stock';
   $('add').textContent = addLabel[page] || '';
   const pendingCount = items.filter(needsTracking).length;
   $('tabs').innerHTML = Object.entries(names).map(([code,label]) => {
@@ -1378,6 +1386,45 @@ function loadOcr() {
   return ocrLibrary;
 }
 
+let stockLookupAttempt = 0;
+$('stockLookupOpen').onclick = () => {
+  $('stockLookupImage').value = '';
+  $('stockLookupText').value = '';
+  $('stockLookupResults').textContent = '';
+  $('stockLookupStatus').textContent = '';
+  $('stockLookup').showModal();
+};
+$('stockLookupClose').onclick = () => $('stockLookup').close();
+$('stockLookup').addEventListener('close', () => { stockLookupAttempt++; });
+$('stockLookupImage').onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const attempt = ++stockLookupAttempt;
+  $('stockLookupResults').textContent = '';
+  $('stockLookupStatus').textContent = '正在识别图片，请稍候…';
+  try {
+    const ocr = await loadOcr();
+    const result = await ocr.recognize(file, 'eng');
+    if (attempt !== stockLookupAttempt || !$('stockLookup').open) return;
+    const codes = (result.data.text.match(/\d{4,20}/g) || []);
+    $('stockLookupText').value = codes.join('\n');
+    $('stockLookupStatus').textContent = codes.length ? '识别到 ' + codes.length + ' 个数字，请核对后点击查询。图片中的其他数字也可能被识别。' : '未识别到编码，请换清晰图片或手动输入。';
+  } catch (error) {
+    if (attempt === stockLookupAttempt && $('stockLookup').open) $('stockLookupStatus').textContent = error.message || '识别失败，请重试或手动输入。';
+  }
+};
+$('stockLookupRun').onclick = () => {
+  const entries = $('stockLookupText').value.split(/[\s,，、;；]+/).filter(Boolean);
+  if (!entries.length) { $('stockLookupResults').textContent = '请先识别或输入物品编码。'; return; }
+  const invalid = entries.filter(code => !/^\d{4,20}$/.test(code));
+  if (invalid.length) { $('stockLookupResults').textContent = '以下内容不是 4 至 20 位数字，请核对：' + invalid.join('、'); return; }
+  if (storageError) { $('stockLookupResults').textContent = '库存数据读取失败，暂时无法可靠查询。'; return; }
+  const stock = new Set(items.filter(inStock).map(item => itemCode(item.serial)));
+  const all = entries.map(code => code.slice(-4));
+  const missing = all.filter(code => !stock.has(code));
+  const matched = all.filter(code => stock.has(code));
+  $('stockLookupResults').innerHTML = '<article><h3>未在库存中找到（' + missing.length + ' 条）</h3><p>' + (missing.length ? missing.map(escape).join('、') : '没有') + '</p><h3>已匹配（' + matched.length + ' 条）</h3><p>' + (matched.length ? matched.map(escape).join('、') : '没有') + '</p><p class="muted">仅按后四位比对，不同设备可能存在相同后四位；请结合完整物品编码核对。</p></article>';
+};
 $('batchInboundOpen').onclick = () => {
   batchRows = [];
   $('batchImage').value = '';
