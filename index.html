@@ -301,7 +301,8 @@ function markServiceReceived(service) {
   return service;
 }
 const status = item => receivedFromService(item.service) ? 'returned' : item.service?.state ?? (item.sale ? 'sold' : 'available');
-const inStock = item => !item.sale || status(item) === 'returned';
+const serviceStockReturn = item => Boolean(item.sale && ['换货','退货'].includes(item.service?.reason));
+const inStock = item => !item.sale || status(item) === 'returned' || serviceStockReturn(item);
 const activeSale = item => item.sale && status(item) !== 'returned' && item.service?.reason !== '退货';
 const needsTracking = item => activeSale(item) && String(item.sale.channel ?? '').trim() !== '自提' && !String(item.sale.tracking ?? '').trim();
 const imeiPattern = /^\d{15}$/;
@@ -396,7 +397,7 @@ function tab(next) {
 function dateFor(item) {
   if (page === 'service') return item.service.date;
   if (page === 'sold' || page === 'profit') return item.sale.date;
-  return status(item) === 'returned' ? serviceReceivedDate(item.service) : item.inbound;
+  return (status(item) === 'returned' || serviceStockReturn(item)) ? serviceReceivedDate(item.service) : item.inbound;
 }
 
 function archivedSales() {
@@ -502,7 +503,7 @@ function card(item, showProfit = page === 'profit') {
     ` : '';
   const returned = status(item) === 'returned';
   const completedService = page === 'service' && status(item) === 'closed';
-  const statusLabel = completedService ? '已完成' : states[status(item)];
+  const statusLabel = page === 'stock' && serviceStockReturn(item) ? '售后退回' : completedService ? '已完成' : states[status(item)];
   const statusStyle = returned || completedService ? ' service-complete' : '';
   let buttons = '';
   if (page === 'stock' || page === 'inbound') {
@@ -521,7 +522,7 @@ function card(item, showProfit = page === 'profit') {
   if (page === 'service') buttons = action('编辑 / 标记进度','service',item) +
     (service.state === 'open' ? action(service.reason === '维修' ? '填写寄出单号并完成' : returned ? '标记处理完成' : '确认收回并完成',service.reason === '维修' ? 'service' : 'completeService',item,'primary') : '') +
     action('删除售后','deleteService',item,'danger');
-  return `<article><div class="row"><h3>${escape(item.model)} ${escape(item.capacity)}</h3><div class="record-tags">${item.problem === true && (page === 'stock' || page === 'inbound') ? '<span class="tag problem-tag">问题机</span>' : ''}<span class="tag${statusStyle}" title="${states[status(item)]}">${statusLabel}</span></div></div>
+  return `<article><div class="row"><h3>${escape(item.model)} ${escape(item.capacity)}</h3><div class="record-tags">${item.problem === true && (page === 'stock' || page === 'inbound') ? '<span class="tag problem-tag">问题机</span>' : ''}<span class="tag${statusStyle}" title="${statusLabel}">${statusLabel}</span></div></div>
     <p class="muted">IMEI ${escape(item.imei)} · 物品编号 ${escape(itemCode(item.serial))}</p>
     <p>成本 ${money(item.cost)} ${escape(item.channel || '')}${item.color ? ' · '+escape(item.color) : ''}</p>
     ${page === 'stock' && item.stockRepairs?.length ? `<p class="muted">维修：${escape(item.stockRepairs.flatMap(r => r.parts || []).map(p => p.name+' '+money(p.cost)).join('、'))}</p>` : ''}${saleInfo}${tracking}${saleAddress}${profitInfo}${serviceInfo}${historyInfo}${page !== 'service' && item.note ? `<p class="muted">${escape(item.note)}</p>` : ''}
@@ -609,7 +610,7 @@ function render() {
   const recordsForPage = profitPage ? [...items,...archivedSales()] : items;
   const rows = recordsForPage.filter(item => {
     if (!({stock:inStock(item),inbound:item.inbound || status(item) === 'returned',sold:item.sale,profit:item.sale,service:item.service})[page]) return false;
-    return (!filter || status(item) === filter) && (!query || matchesInventorySearch(item,query,page !== 'profit'));
+    return (!filter || status(item) === filter || (page === 'stock' && filter === 'returned' && serviceStockReturn(item))) && (!query || matchesInventorySearch(item,query,page !== 'profit'));
   });
   const ordered = rows.sort((a,b) => dateFor(b).localeCompare(dateFor(a)));
   const outbound = page === 'sold' || page === 'profit';
@@ -1120,6 +1121,7 @@ $('records').addEventListener('click',event => {
     } catch (error) { alert(error.message); }
     return;
   }
+  if (command === 'sell' && serviceStockReturn(item) && item.service.state === 'open') { alert('这台机器的售后仍在处理中，请先完成售后，再标记售出，以保留售后记录。'); return; }
   if (!command.startsWith('delete')) { openForm(command,item); return; }
   const warning = {
     deleteDevice:'确定删除这台设备及关联记录？',
