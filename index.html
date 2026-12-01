@@ -1460,22 +1460,32 @@ $('soldMissingRun').onclick = () => {
   result.innerHTML = '<h3>未找到出库记录（' + missing.length + ' 条）</h3>' +
     (missing.map(code => {
       const current = items.filter(item => inStock(item) && itemCode(item.serial) === code);
-      return '<article><div class="row"><div><strong>' + escape(code) + '</strong>' +
-        (current.length ? '<p>库存已有 ' + current.length + ' 台，请核对后避免重复入库</p>' : '') +
-        '</div><button type="button" data-quick-inbound="' + escape(code) + '">快捷入库</button></div></article>';
+      const available = current.map(item => '<p>' + escape(item.model) + ' · ' + escape(item.capacity) + ' · IMEI ' + escape(item.imei) +
+        ' <button type="button" data-quick-sale-id="' + escape(item.id) + '">标记售出</button></p>').join('');
+      return '<article><strong>' + escape(code) + '</strong>' + (current.length
+        ? '<p>库存找到以下设备，请核对后选择：</p>' + available
+        : '<div class="actions"><button type="button" data-quick-direct="' + escape(code) + '">直接出库</button></div>') + '</article>';
     }).join('') || '<p>没有</p>') + '<p>已找到出库记录（' + found.length + ' 条）：' +
     (found.length ? found.map(escape).join('、') : '没有') +
     '</p><p class="muted">仅按后四位匹配，不同设备可能存在相同后四位，请核对。</p>';
 };
 $('soldMissingResult').onclick = event => {
-  const button = event.target.closest('[data-quick-inbound]');
-  if (!button) return;
-  const code = button.dataset.quickInbound;
+  const direct = event.target.closest('[data-quick-direct]');
+  const existing = event.target.closest('[data-quick-sale-id]');
+  if (existing) {
+    const item = items.find(row => row.id === existing.dataset.quickSaleId && inStock(row));
+    if (!item) {alert('设备状态已改变，请重新查询。'); return;}
+    if (serviceStockReturn(item) && item.service.state === 'open') {alert('这台机器的售后仍在处理中，请先完成售后再标记售出。'); return;}
+    $('soldMissingDialog').close();
+    openForm('sell',item);
+    return;
+  }
+  if (!direct) return;
+  const code = direct.dataset.quickDirect;
   if (!/^\d{4}$/.test(code)) return;
-  const current = items.filter(item => inStock(item) && itemCode(item.serial) === code);
-  if (current.length && !confirm('库存已有后四位为 ' + code + ' 的设备。请确认不是同一台，再继续入库。')) return;
+  if (items.some(item => inStock(item) && itemCode(item.serial) === code)) {alert('库存已有相同后四位的设备，请重新查询并选择。'); return;}
   $('soldMissingDialog').close();
-  openForm('device');
+  openForm('direct');
   $('form').elements.namedItem('serial').value = code;
 };
 let stockLookupAttempt = 0;
