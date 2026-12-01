@@ -249,9 +249,9 @@
 </dialog>
 <dialog id="editor"><h2 id="formTitle"></h2><form id="form"><div id="fields" class="fields"></div><output id="notice" role="alert"></output><div class="actions"><button class="primary">保存</button><button type="button" id="cancel">取消</button></div></form></dialog>
 <dialog id="stockLookup"><h2>查询</h2>
-<div class="actions" aria-label="查询类型"><button type="button" data-lookup-mode="stock" class="primary">库存查漏</button><button type="button" data-lookup-mode="price">价格查漏</button><button type="button" data-lookup-mode="arrival">现货查漏</button></div>
+<div class="actions" aria-label="查询类型"><button type="button" data-lookup-mode="stock" class="primary">库存查漏</button><button type="button" data-lookup-mode="price">价格查漏</button><button type="button" data-lookup-mode="arrival">批量到货状态</button></div>
 <p id="stockLookupHelp"></p>
-<div id="lookupArrivalFilters" hidden><p>比对范围：</p><div class="actions"><label><input id="lookupPresent" type="checkbox" checked style="width:auto;min-height:auto"> 现货</label><label><input id="lookupPending" type="checkbox" style="width:auto;min-height:auto"> 未到货</label></div></div>
+
 <label>选择图片<input id="stockLookupImage" type="file" accept="image/*"></label>
 <p id="stockLookupStatus" role="status"></p>
 <label><span id="stockLookupTextLabel"></span><textarea id="stockLookupText" rows="8"></textarea></label>
@@ -1399,14 +1399,14 @@ function switchLookupMode(mode) {
     button.classList.toggle('primary',button.dataset.lookupMode === mode);
     button.setAttribute('aria-pressed',String(button.dataset.lookupMode === mode));
   }
-  $('lookupArrivalFilters').hidden = mode !== 'arrival';
+  $('stockLookupRun').textContent = mode === 'arrival' ? '生成勾选列表' : '开始查询';
   $('stockLookupImage').value = '';
   $('stockLookupText').value = '';
   $('stockLookupResults').textContent = '';
   $('stockLookupStatus').textContent = '';
   $('stockLookupHelp').textContent = mode === 'price'
     ? '按库存物品编号后四位核对成本，图片或粘贴内容需每行两列：成本、物品编码。请核对识别结果。'
-    : mode === 'arrival' ? '输入物品编码，与勾选状态的在库设备比对。长编号取后四位。' : '输入物品编码，与全部在库设备比对，找出未入库的编码。长编号取后四位。';
+    : mode === 'arrival' ? '导入或粘贴编码后生成列表，逐台勾选到货或未到货，再保存状态。长编号取后四位。' : '输入物品编码，与全部在库设备比对，找出未入库的编码。长编号取后四位。';
   $('stockLookupTextLabel').textContent = mode === 'price' ? '核对或粘贴内容（每行：成本 空格 物品编码）' : '核对或粘贴物品编码（每行一个）';
   $('stockLookupText').placeholder = mode === 'price' ? '284 2089\n259 60142' : '2089\n60142';
 }
@@ -1480,9 +1480,52 @@ $('stockLookupRun').onclick = () => {
   const entries = text.split(/[\s,，、;；]+/).filter(Boolean);
   const invalid = entries.filter(code => !/^\d{4,20}$/.test(code));
   if (invalid.length) { results.textContent = '以下内容不是 4 至 20 位数字，请核对：' + invalid.join('、'); return; }
-  if (lookupMode === 'arrival' && !$('lookupPresent').checked && !$('lookupPending').checked) { results.textContent = '请至少勾选现货或未到货。'; return; }
-  const scoped = lookupMode === 'arrival' ? stock.filter(item => item.notArrived === true ? $('lookupPending').checked : $('lookupPresent').checked) : stock;
-  const codes = new Set(scoped.map(item => itemCode(item.serial)));
+  if (lookupMode === 'arrival') {
+    const allCodes = [...new Set(entries.map(code => code.slice(-4)))];
+    const missing = [], groups = [];
+    for (const code of allCodes) {
+      const found = stock.filter(item => itemCode(item.serial) === code);
+      if (!found.length) { missing.push(code); continue; }
+      groups.push({code,found});
+    }
+    const rows = groups.flatMap(({code,found}) => found.map(item => ({code,id:item.id})));
+    const markup = groups.map(({code,found}) => '<h3>编号 ' + escape(code) + (found.length > 1 ? ' · 匹配多台，请核对 IMEI' : '') + '</h3>' +
+      found.map(item => {
+        const index = rows.findIndex(row => row.id === item.id);
+        return '<article><p>' + escape(item.model) + ' ' + escape(item.capacity) + ' · IMEI ' + escape(item.imei) +
+          '</p><p>当前：' + (item.notArrived === true ? '未到货' : '现货') + '</p><div class="actions">' +
+          '<label><input type="radio" name="arrival-' + index + '" value="present" style="width:auto;min-height:auto"> 已到货（现货）</label>' +
+          '<label><input type="radio" name="arrival-' + index + '" value="pending" style="width:auto;min-height:auto"> 未到货</label></div></article>';
+      }).join('')).join('');
+    results.innerHTML = '<p>请逐台勾选要设置的状态，未勾选的设备不会修改。</p>' + markup +
+      (missing.length ? '<p>库存未找到：' + missing.map(escape).join('、') + '</p>' : '') +
+      (rows.length ? '<button id="saveArrivalBatch" class="primary" type="button">保存所选状态</button>' : '') +
+      '<p class="muted">同一后四位可能对应多台设备，请核对 IMEI。</p>';
+    const capturedText = text;
+    const saveButton = $('saveArrivalBatch');
+    if (saveButton) saveButton.onclick = () => {
+      if ($('stockLookupText').value.trim() !== capturedText || lookupMode !== 'arrival') {
+        alert('编码内容已更改，请重新生成勾选列表。'); return;
+      }
+      const changes = rows.flatMap((row,index) => {
+        const selected = results.querySelector('input[name="arrival-' + index + '"]:checked');
+        return selected ? [{id:row.id,notArrived:selected.value === 'pending'}] : [];
+      });
+      if (!changes.length) { alert('请先勾选至少一台设备的到货状态。'); return; }
+      if (changes.some(change => !items.some(item => item.id === change.id && inStock(item)))) {
+        alert('库存状态已变化，请刷新后重新操作。'); return;
+      }
+      try {
+        const assignments = new Map(changes.map(change => [change.id,change.notArrived]));
+        save(items.map(item => assignments.has(item.id) ? {...item,notArrived:assignments.get(item.id)} : item),
+          '批量设置到货状态',changes.length + ' 台');
+        render();
+        results.textContent = '已保存 ' + changes.length + ' 台设备的到货状态。';
+      } catch (error) { alert(error.message || '保存失败，请重试。'); }
+    };
+    return;
+  }
+  const codes = new Set(stock.map(item => itemCode(item.serial)));
   const all = entries.map(code => code.slice(-4));
   const missing = all.filter(code => !codes.has(code)), matched = all.filter(code => codes.has(code));
   results.innerHTML = '<article><h3>所选范围未找到（' + missing.length + ' 条）</h3><p>' + (missing.length ? missing.map(escape).join('、') : '没有') + '</p><h3>已匹配（' + matched.length + ' 条）</h3><p>' + (matched.length ? matched.map(escape).join('、') : '没有') + '</p>' + notice + '</article>';
