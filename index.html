@@ -108,7 +108,7 @@
   </div>
   <div class="metrics" id="metrics"></div>
 </section>
-<div class="row"><h2 id="heading"></h2><button class="primary" id="add"></button><button id="batchInboundOpen" type="button" hidden>一键入库</button><button id="stockLookupOpen" type="button" hidden>库存查询</button></div>
+<div class="row"><h2 id="heading"></h2><button class="primary" id="add"></button><button id="batchInboundOpen" type="button" hidden>一键入库</button><button id="stockLookupOpen" type="button" hidden>查询</button></div>
 <div class="filters">
 <label class="wide">搜索<span class="search-input">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
@@ -248,12 +248,14 @@
   </form>
 </dialog>
 <dialog id="editor"><h2 id="formTitle"></h2><form id="form"><div id="fields" class="fields"></div><output id="notice" role="alert"></output><div class="actions"><button class="primary">保存</button><button type="button" id="cancel">取消</button></div></form></dialog>
-<dialog id="stockLookup"><h2>图片查询库存</h2>
-<p>选择只包含物品编码的图片，识别后请核对；长编号按后四位查询。范围包括现货和未到货。</p>
+<dialog id="stockLookup"><h2>查询</h2>
+<div class="actions" aria-label="查询类型"><button type="button" data-lookup-mode="stock" class="primary">库存查漏</button><button type="button" data-lookup-mode="price">价格查漏</button><button type="button" data-lookup-mode="arrival">现货查漏</button></div>
+<p id="stockLookupHelp"></p>
+<div id="lookupArrivalFilters" hidden><p>比对范围：</p><div class="actions"><label><input id="lookupPresent" type="checkbox" checked style="width:auto;min-height:auto"> 现货</label><label><input id="lookupPending" type="checkbox" style="width:auto;min-height:auto"> 未到货</label></div></div>
 <label>选择图片<input id="stockLookupImage" type="file" accept="image/*"></label>
 <p id="stockLookupStatus" role="status"></p>
-<label>核对识别结果（可修改或手动输入，每行一个编码）<textarea id="stockLookupText" rows="8" placeholder="例如：&#10;2089&#10;60142"></textarea></label>
-<div class="actions"><button id="stockLookupRun" class="primary" type="button">查询库存</button><button id="stockLookupClose" type="button">关闭</button></div>
+<label><span id="stockLookupTextLabel"></span><textarea id="stockLookupText" rows="8"></textarea></label>
+<div class="actions"><button id="stockLookupRun" class="primary" type="button">开始查询</button><button id="stockLookupClose" type="button">关闭</button></div>
 <div id="stockLookupResults" aria-live="polite"></div></dialog>
 <dialog id="batchInbound"><h2>一键入库</h2>
 <p>上传表格图片，核对识别出的 IMEI、成本和物品编号。默认型号为原机、容量为 128，进货渠道为拍机堂。</p>
@@ -1389,43 +1391,101 @@ function loadOcr() {
 }
 
 let stockLookupAttempt = 0;
-$('stockLookupOpen').onclick = () => {
+let lookupMode = 'stock';
+function switchLookupMode(mode) {
+  stockLookupAttempt++;
+  lookupMode = mode;
+  for (const button of $('stockLookup').querySelectorAll('[data-lookup-mode]')) {
+    button.classList.toggle('primary',button.dataset.lookupMode === mode);
+    button.setAttribute('aria-pressed',String(button.dataset.lookupMode === mode));
+  }
+  $('lookupArrivalFilters').hidden = mode !== 'arrival';
   $('stockLookupImage').value = '';
   $('stockLookupText').value = '';
   $('stockLookupResults').textContent = '';
   $('stockLookupStatus').textContent = '';
-  $('stockLookup').showModal();
-};
+  $('stockLookupHelp').textContent = mode === 'price'
+    ? '按库存物品编号后四位核对成本，图片或粘贴内容需每行两列：成本、物品编码。请核对识别结果。'
+    : mode === 'arrival' ? '输入物品编码，与勾选状态的在库设备比对。长编号取后四位。' : '输入物品编码，与全部在库设备比对，找出未入库的编码。长编号取后四位。';
+  $('stockLookupTextLabel').textContent = mode === 'price' ? '核对或粘贴内容（每行：成本 空格 物品编码）' : '核对或粘贴物品编码（每行一个）';
+  $('stockLookupText').placeholder = mode === 'price' ? '284 2089\n259 60142' : '2089\n60142';
+}
+$('stockLookupOpen').onclick = () => { switchLookupMode('stock'); $('stockLookup').showModal(); };
+$('stockLookup').addEventListener('click', event => {
+  const button = event.target.closest('[data-lookup-mode]');
+  if (button) switchLookupMode(button.dataset.lookupMode);
+});
 $('stockLookupClose').onclick = () => $('stockLookup').close();
 $('stockLookup').addEventListener('close', () => { stockLookupAttempt++; });
 $('stockLookupImage').onchange = async event => {
   const file = event.target.files[0];
   if (!file) return;
   const attempt = ++stockLookupAttempt;
+  const mode = lookupMode;
   $('stockLookupResults').textContent = '';
   $('stockLookupStatus').textContent = '正在识别图片，请稍候…';
   try {
     const ocr = await loadOcr();
     const result = await ocr.recognize(file, 'eng');
-    if (attempt !== stockLookupAttempt || !$('stockLookup').open) return;
-    const codes = (result.data.text.match(/\d{4,20}/g) || []);
-    $('stockLookupText').value = codes.join('\n');
-    $('stockLookupStatus').textContent = codes.length ? '识别到 ' + codes.length + ' 个数字，请核对后点击查询。图片中的其他数字也可能被识别。' : '未识别到编码，请换清晰图片或手动输入。';
+    if (attempt !== stockLookupAttempt || !$('stockLookup').open || lookupMode !== mode) return;
+    if (mode === 'price') {
+      $('stockLookupText').value = result.data.text.trim();
+      $('stockLookupStatus').textContent = '识别完成，请逐行核对成本和编码。无法识别的行需手动补充，不要直接忽略。';
+    } else {
+      const codes = result.data.text.match(/\d{4,20}/g) || [];
+      $('stockLookupText').value = codes.join('\n');
+      $('stockLookupStatus').textContent = codes.length ? '识别到 ' + codes.length + ' 个数字，请核对；图片中的其他数字也可能被识别。' : '未识别到编码，请换清晰图片或手动输入。';
+    }
   } catch (error) {
     if (attempt === stockLookupAttempt && $('stockLookup').open) $('stockLookupStatus').textContent = error.message || '识别失败，请重试或手动输入。';
   }
 };
+function parseLookupPrice(text) {
+  const rows = [], invalid = [];
+  text.split(/\r?\n/).forEach((line,index) => {
+    line = line.trim();
+    if (!line) return;
+    const match = line.match(/^(?:¥|￥)?\s*(\d{1,9}(?:\.\d{1,2})?)\s+(\d{4,20})$/);
+    if (!match) { invalid.push(index + 1); return; }
+    rows.push({cost:Math.round(Number(match[1])*100),code:match[2].slice(-4)});
+  });
+  return {rows,invalid};
+}
 $('stockLookupRun').onclick = () => {
-  const entries = $('stockLookupText').value.split(/[\s,，、;；]+/).filter(Boolean);
-  if (!entries.length) { $('stockLookupResults').textContent = '请先识别或输入物品编码。'; return; }
+  const results = $('stockLookupResults');
+  if (storageError) { results.textContent = '库存数据读取失败，暂时无法可靠查询。'; return; }
+  const text = $('stockLookupText').value.trim();
+  if (!text) { results.textContent = '请先识别或输入内容。'; return; }
+  const stock = items.filter(inStock);
+  const notice = '<p class="muted">仅按后四位比对，不同设备可能存在相同后四位，请结合完整编码核对。查询不会修改数据。</p>';
+  if (lookupMode === 'price') {
+    const parsed = parseLookupPrice(text);
+    if (parsed.invalid.length) { results.textContent = '第 ' + parsed.invalid.join('、') + ' 行格式不正确，请改成“成本 空格 物品编码”，每行一条。'; return; }
+    const mismatch = [], missing = [], ambiguous = [], matched = [];
+    for (const row of parsed.rows) {
+      const found = stock.filter(item => itemCode(item.serial) === row.code);
+      if (!found.length) missing.push(row);
+      else if (found.length > 1) ambiguous.push({row,found});
+      else if (found[0].cost !== row.cost) mismatch.push({row,item:found[0]});
+      else matched.push(row);
+    }
+    const rowText = row => escape(row.code) + ' · 输入 ' + money(row.cost);
+    results.innerHTML = '<article><h3>成本不一致（' + mismatch.length + ' 条）</h3>' +
+      (mismatch.map(({row,item}) => '<p>' + rowText(row) + ' · 库存 ' + money(item.cost) + ' · ' + escape(item.model) + '</p>').join('') || '<p>没有</p>') +
+      '<h3>库存未找到（' + missing.length + ' 条）</h3>' + (missing.map(row => '<p>' + rowText(row) + '</p>').join('') || '<p>没有</p>') +
+      '<h3>后四位重复，需核对（' + ambiguous.length + ' 条）</h3>' + (ambiguous.map(({row,found}) => '<p>' + rowText(row) + ' · 库存：' + found.map(item => escape(item.model) + ' ' + escape(item.imei) + ' ' + money(item.cost)).join('；') + '</p>').join('') || '<p>没有</p>') +
+      '<h3>成本一致（' + matched.length + ' 条）</h3>' + (matched.map(row => '<p>' + rowText(row) + '</p>').join('') || '<p>没有</p>') + notice + '</article>';
+    return;
+  }
+  const entries = text.split(/[\s,，、;；]+/).filter(Boolean);
   const invalid = entries.filter(code => !/^\d{4,20}$/.test(code));
-  if (invalid.length) { $('stockLookupResults').textContent = '以下内容不是 4 至 20 位数字，请核对：' + invalid.join('、'); return; }
-  if (storageError) { $('stockLookupResults').textContent = '库存数据读取失败，暂时无法可靠查询。'; return; }
-  const stock = new Set(items.filter(inStock).map(item => itemCode(item.serial)));
+  if (invalid.length) { results.textContent = '以下内容不是 4 至 20 位数字，请核对：' + invalid.join('、'); return; }
+  if (lookupMode === 'arrival' && !$('lookupPresent').checked && !$('lookupPending').checked) { results.textContent = '请至少勾选现货或未到货。'; return; }
+  const scoped = lookupMode === 'arrival' ? stock.filter(item => item.notArrived === true ? $('lookupPending').checked : $('lookupPresent').checked) : stock;
+  const codes = new Set(scoped.map(item => itemCode(item.serial)));
   const all = entries.map(code => code.slice(-4));
-  const missing = all.filter(code => !stock.has(code));
-  const matched = all.filter(code => stock.has(code));
-  $('stockLookupResults').innerHTML = '<article><h3>未在库存中找到（' + missing.length + ' 条）</h3><p>' + (missing.length ? missing.map(escape).join('、') : '没有') + '</p><h3>已匹配（' + matched.length + ' 条）</h3><p>' + (matched.length ? matched.map(escape).join('、') : '没有') + '</p><p class="muted">仅按后四位比对，不同设备可能存在相同后四位；请结合完整物品编码核对。</p></article>';
+  const missing = all.filter(code => !codes.has(code)), matched = all.filter(code => codes.has(code));
+  results.innerHTML = '<article><h3>所选范围未找到（' + missing.length + ' 条）</h3><p>' + (missing.length ? missing.map(escape).join('、') : '没有') + '</p><h3>已匹配（' + matched.length + ' 条）</h3><p>' + (matched.length ? matched.map(escape).join('、') : '没有') + '</p>' + notice + '</article>';
 };
 $('batchInboundOpen').onclick = () => {
   batchRows = [];
