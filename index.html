@@ -108,7 +108,7 @@
   </div>
   <div class="metrics" id="metrics"></div>
 </section>
-<div class="row"><h2 id="heading"></h2><button class="primary" id="add"></button><button id="batchInboundOpen" type="button" hidden>一键入库</button><button id="stockLookupOpen" type="button" hidden>查询</button><button id="presentListOpen" type="button" hidden aria-label="查看全部现货" title="查看全部现货"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button></div>
+<div class="row"><h2 id="heading"></h2><button class="primary" id="add"></button><button id="batchInboundOpen" type="button" hidden>一键入库</button><button id="stockLookupOpen" type="button" hidden>查询</button><button id="soldMissingOpen" type="button" hidden>出库查漏</button><button id="presentListOpen" type="button" hidden aria-label="查看全部现货" title="查看全部现货"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button></div>
 <div class="filters">
 <label class="wide">搜索<span class="search-input">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
@@ -248,6 +248,11 @@
   </form>
 </dialog>
 <dialog id="editor"><h2 id="formTitle"></h2><form id="form"><div id="fields" class="fields"></div><output id="notice" role="alert"></output><div class="actions"><button class="primary">保存</button><button type="button" id="cancel">取消</button></div></form></dialog>
+<dialog id="soldMissingDialog"><div class="row"><h2>出库查漏</h2><button id="soldMissingClose" type="button">关闭</button></div>
+<p>输入物品编码，查询出库记录中没有的编号；长编号取后四位。</p>
+<label>选择图片（可选）<input id="soldMissingImage" type="file" accept="image/*"></label><p id="soldMissingStatus" role="status"></p>
+<label>粘贴或核对编码（每行一个）<textarea id="soldMissingText" rows="7" placeholder="2089&#10;60142"></textarea></label>
+<div class="actions"><button id="soldMissingRun" type="button" class="primary">查找未出库编号</button></div><div id="soldMissingResult" aria-live="polite"></div></dialog>
 <dialog id="presentListDialog"><div class="row"><h2>现货一览</h2><button id="presentListClose" type="button">关闭</button></div><p id="presentListCount" class="muted"></p><div id="presentListRows"></div></dialog>
 <dialog id="stockLookup"><h2>查询</h2>
 <div class="actions" aria-label="查询类型"><button type="button" data-lookup-mode="stock" class="primary">库存查漏</button><button type="button" data-lookup-mode="price">价格查漏</button><button type="button" data-lookup-mode="arrival">批量到货状态</button></div>
@@ -598,6 +603,7 @@ function render() {
   $('batchInboundOpen').hidden = page !== 'inbound';
   $('stockLookupOpen').hidden = page !== 'stock';
   $('presentListOpen').hidden = page !== 'stock';
+  $('soldMissingOpen').hidden = page !== 'sold';
   $('add').textContent = addLabel[page] || '';
   const pendingCount = items.filter(needsTracking).length;
   $('tabs').innerHTML = Object.entries(names).map(([code,label]) => {
@@ -1418,6 +1424,60 @@ $('presentListRows').onclick = event => {
   } catch (error) { alert(error.message || '保存失败，请重试。'); }
 };
 
+let soldMissingAttempt = 0;
+$('soldMissingOpen').onclick = () => {
+  $('soldMissingText').value = ''; $('soldMissingImage').value = '';
+  $('soldMissingStatus').textContent = ''; $('soldMissingResult').textContent = '';
+  $('soldMissingDialog').showModal();
+};
+$('soldMissingClose').onclick = () => $('soldMissingDialog').close();
+$('soldMissingDialog').addEventListener('close',() => { soldMissingAttempt++; });
+$('soldMissingImage').onchange = async event => {
+  const file = event.target.files[0]; if (!file) return;
+  const attempt = ++soldMissingAttempt;
+  $('soldMissingStatus').textContent = '正在识别图片，请稍候…';
+  $('soldMissingResult').textContent = '';
+  try {
+    const ocr = await loadOcr(); const result = await ocr.recognize(file,'eng');
+    if (attempt !== soldMissingAttempt || !$('soldMissingDialog').open) return;
+    const codes = result.data.text.match(/\d{4,20}/g) || [];
+    $('soldMissingText').value = codes.join('\n');
+    $('soldMissingStatus').textContent = codes.length ? '识别完成，请逐行核对编码。' : '未识别到编码，请换清晰图片或手动输入。';
+  } catch (error) {
+    if (attempt === soldMissingAttempt && $('soldMissingDialog').open) $('soldMissingStatus').textContent = error.message || '识别失败，请重试。';
+  }
+};
+$('soldMissingRun').onclick = () => {
+  const result = $('soldMissingResult');
+  if (storageError) {result.textContent = '数据读取失败，请先恢复数据。'; return;}
+  const entries = $('soldMissingText').value.split(/[\s,，、;；]+/).filter(Boolean);
+  if (!entries.length) {result.textContent = '请先输入编码。'; return;}
+  const invalid = entries.filter(code => !/^\d{4,20}$/.test(code));
+  if (invalid.length) {result.textContent = '请核对这些编码：' + invalid.join('、'); return;}
+  const sold = new Set([...items.filter(item => item.sale),...archivedSales()].map(item => itemCode(item.serial)));
+  const codes = [...new Set(entries.map(code => code.slice(-4)))];
+  const missing = codes.filter(code => !sold.has(code)), found = codes.filter(code => sold.has(code));
+  result.innerHTML = '<h3>未找到出库记录（' + missing.length + ' 条）</h3>' +
+    (missing.map(code => {
+      const current = items.filter(item => inStock(item) && itemCode(item.serial) === code);
+      return '<article><div class="row"><div><strong>' + escape(code) + '</strong>' +
+        (current.length ? '<p>库存已有 ' + current.length + ' 台，请核对后避免重复入库</p>' : '') +
+        '</div><button type="button" data-quick-inbound="' + escape(code) + '">快捷入库</button></div></article>';
+    }).join('') || '<p>没有</p>') + '<p>已找到出库记录（' + found.length + ' 条）：' +
+    (found.length ? found.map(escape).join('、') : '没有') +
+    '</p><p class="muted">仅按后四位匹配，不同设备可能存在相同后四位，请核对。</p>';
+};
+$('soldMissingResult').onclick = event => {
+  const button = event.target.closest('[data-quick-inbound]');
+  if (!button) return;
+  const code = button.dataset.quickInbound;
+  if (!/^\d{4}$/.test(code)) return;
+  const current = items.filter(item => inStock(item) && itemCode(item.serial) === code);
+  if (current.length && !confirm('库存已有后四位为 ' + code + ' 的设备。请确认不是同一台，再继续入库。')) return;
+  $('soldMissingDialog').close();
+  openForm('device');
+  $('form').elements.namedItem('serial').value = code;
+};
 let stockLookupAttempt = 0;
 let lookupMode = 'stock';
 function switchLookupMode(mode) {
