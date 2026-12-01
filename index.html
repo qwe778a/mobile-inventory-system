@@ -108,7 +108,7 @@
   </div>
   <div class="metrics" id="metrics"></div>
 </section>
-<div class="row"><h2 id="heading"></h2><button class="primary" id="add"></button><button id="batchInboundOpen" type="button" hidden>一键入库</button><button id="stockLookupOpen" type="button" hidden>查询</button></div>
+<div class="row"><h2 id="heading"></h2><button class="primary" id="add"></button><button id="batchInboundOpen" type="button" hidden>一键入库</button><button id="stockLookupOpen" type="button" hidden>查询</button><button id="presentListOpen" type="button" hidden aria-label="查看全部现货" title="查看全部现货"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button></div>
 <div class="filters">
 <label class="wide">搜索<span class="search-input">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
@@ -248,6 +248,7 @@
   </form>
 </dialog>
 <dialog id="editor"><h2 id="formTitle"></h2><form id="form"><div id="fields" class="fields"></div><output id="notice" role="alert"></output><div class="actions"><button class="primary">保存</button><button type="button" id="cancel">取消</button></div></form></dialog>
+<dialog id="presentListDialog"><div class="row"><h2>现货一览</h2><button id="presentListClose" type="button">关闭</button></div><p id="presentListCount" class="muted"></p><div id="presentListRows"></div></dialog>
 <dialog id="stockLookup"><h2>查询</h2>
 <div class="actions" aria-label="查询类型"><button type="button" data-lookup-mode="stock" class="primary">库存查漏</button><button type="button" data-lookup-mode="price">价格查漏</button><button type="button" data-lookup-mode="arrival">批量到货状态</button></div>
 <p id="stockLookupHelp"></p>
@@ -596,6 +597,7 @@ function render() {
   $('add').hidden = !addLabel[page];
   $('batchInboundOpen').hidden = page !== 'inbound';
   $('stockLookupOpen').hidden = page !== 'stock';
+  $('presentListOpen').hidden = page !== 'stock';
   $('add').textContent = addLabel[page] || '';
   const pendingCount = items.filter(needsTracking).length;
   $('tabs').innerHTML = Object.entries(names).map(([code,label]) => {
@@ -1389,6 +1391,32 @@ function loadOcr() {
   }).catch(error => {ocrLibrary = null; throw error;});
   return ocrLibrary;
 }
+
+function renderPresentList() {
+  const list = $('presentListRows');
+  if (storageError) { $('presentListCount').textContent = ''; list.textContent = '库存数据读取失败，请先恢复数据。'; return; }
+  const present = items.filter(item => inStock(item) && item.notArrived !== true)
+    .sort((a,b) => itemCode(a.serial).localeCompare(itemCode(b.serial)));
+  $('presentListCount').textContent = '共 ' + present.length + ' 台';
+  list.innerHTML = present.map(item => '<article><div class="row"><div><strong>' +
+    escape(itemCode(item.serial)) + '</strong><p>' + escape(item.model) + ' · ' + escape(item.capacity) +
+    (item.color ? ' · ' + escape(item.color) : '') + (item.problem ? ' · 问题机' : '') +
+    '</p><small>IMEI ' + escape(item.imei) + '</small></div><button type="button" data-present-id="' + escape(item.id) +
+    '">转未到货</button></div></article>').join('') || '<p class="muted">暂无现货</p>';
+}
+$('presentListOpen').onclick = () => { renderPresentList(); $('presentListDialog').showModal(); };
+$('presentListClose').onclick = () => $('presentListDialog').close();
+$('presentListRows').onclick = event => {
+  const button = event.target.closest('[data-present-id]');
+  if (!button) return;
+  const item = items.find(row => row.id === button.dataset.presentId);
+  if (!item || !inStock(item) || item.notArrived === true) { renderPresentList(); return; }
+  try {
+    save(items.map(row => row.id === item.id ? {...row,notArrived:true} : row),'标记未到货',describeItem(item));
+    render();
+    renderPresentList();
+  } catch (error) { alert(error.message || '保存失败，请重试。'); }
+};
 
 let stockLookupAttempt = 0;
 let lookupMode = 'stock';
