@@ -843,6 +843,7 @@ function setExchangeLink(item,original,previousGroup) {
 }
 
 function openForm(next,item) {
+  returnToSoldMissing = false;
   mode = next;
   selected = item;
   const deviceFields = ['device','direct'].includes(mode);
@@ -991,9 +992,16 @@ $('form').addEventListener('submit',event => {
       ? (selected?.service ? '更新售后 · ' : '新增售后 · ')+values.reason+' · '+states[item.service.state]
       : {device:selected ? '编辑设备' : '新增入库',direct:'直接出库',sell:'标记售出',saleEdit:'编辑出库'}[mode];
     save(selected ? records.map(old => old.id === item.id ? item : old) : [...records,item], actionName, describeItem(item));
+    const resumeSoldMissing = returnToSoldMissing && (mode === 'direct' || mode === 'sell');
+    returnToSoldMissing = false;
     $('query').value = '';
     $('editor').close();
     tab(mode === 'direct' || mode === 'sell' ? 'sold' : page);
+    if (resumeSoldMissing) {
+      $('soldMissingRun').click();
+      $('soldMissingDialog').showModal();
+      $('soldMissingStatus').textContent = '保存成功，请继续处理其他编号。';
+    }
   } catch (error) { $('notice').textContent = error.message; }
 });
 
@@ -1425,6 +1433,7 @@ $('presentListRows').onclick = event => {
 };
 
 let soldMissingAttempt = 0;
+let returnToSoldMissing = false;
 $('soldMissingOpen').onclick = () => {
   $('soldMissingText').value = ''; $('soldMissingImage').value = '';
   $('soldMissingStatus').textContent = ''; $('soldMissingResult').textContent = '';
@@ -1478,6 +1487,7 @@ $('soldMissingResult').onclick = event => {
     if (serviceStockReturn(item) && item.service.state === 'open') {alert('这台机器的售后仍在处理中，请先完成售后再标记售出。'); return;}
     $('soldMissingDialog').close();
     openForm('sell',item);
+    returnToSoldMissing = true;
     return;
   }
   if (!direct) return;
@@ -1486,6 +1496,7 @@ $('soldMissingResult').onclick = event => {
   if (items.some(item => inStock(item) && itemCode(item.serial) === code)) {alert('库存已有相同后四位的设备，请重新查询并选择。'); return;}
   $('soldMissingDialog').close();
   openForm('direct');
+  returnToSoldMissing = true;
   $('form').elements.namedItem('serial').value = code;
 };
 let stockLookupAttempt = 0;
