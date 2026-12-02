@@ -266,6 +266,8 @@
 <dialog id="batchInbound"><h2>一键入库</h2>
 <p>上传表格图片，核对识别出的 IMEI、成本和物品编号。默认型号为原机、容量为 128，进货渠道为拍机堂。</p>
 <label>表格图片<input id="batchImage" type="file" accept="image/*"></label>
+<label>粘贴表格文字（每行一台，内容与图片格式一致）<textarea id="batchPaste" rows="5" placeholder="每行包含 IMEI、配置、成本和物品编码"></textarea></label>
+<div class="actions"><button id="batchParseText" type="button">识别粘贴内容</button></div>
 <p id="batchStatus" role="status"></p>
 <form id="batchForm"><div id="batchRows"></div><div class="actions"><button type="button" id="batchAddRow">添加一行</button><button class="primary" type="submit">确认入库</button><button type="button" id="batchClose">关闭</button></div></form></dialog>
 <dialog id="scanPanel"><h2>扫码录入物品编号</h2><p id="scanStatus" role="status"></p><div class="scan-preview"><video id="scanVideo" autoplay playsinline muted></video><div class="scan-guide" aria-hidden="true"></div></div><div class="actions"><button type="button" id="pickScanPhoto">从照片识别</button><button type="button" id="closeScan">关闭扫码</button></div><input id="scanPhoto" type="file" accept="image/*" hidden></dialog>
@@ -1637,14 +1639,28 @@ $('stockLookupRun').onclick = () => {
   const codes = new Set(stock.map(item => itemCode(item.serial)));
   const all = entries.map(code => code.slice(-4));
   const missing = all.filter(code => !codes.has(code)), matched = all.filter(code => codes.has(code));
-  results.innerHTML = '<article><h3>所选范围未找到（' + missing.length + ' 条）</h3><p>' + (missing.length ? missing.map(escape).join('、') : '没有') + '</p><h3>已匹配（' + matched.length + ' 条）</h3><p>' + (matched.length ? matched.map(escape).join('、') : '没有') + '</p>' + notice + '</article>';
+  const supplied = new Set(all);
+  const extra = stock.filter(item => !supplied.has(itemCode(item.serial)));
+  results.innerHTML = '<article><h3>清单有、库存未找到（' + missing.length + ' 条）</h3><p>' + (missing.length ? missing.map(escape).join('、') : '没有') + '</p><h3>已匹配（' + matched.length + ' 条）</h3><p>' + (matched.length ? matched.map(escape).join('、') : '没有') + '</p><h3>库存有、清单未包含（' + extra.length + ' 台）</h3>' + (extra.map(item => '<p>' + escape(itemCode(item.serial)) + ' · ' + escape(item.model) + ' ' + escape(item.capacity) + ' · IMEI ' + escape(item.imei) + '</p>').join('') || '<p>没有</p>') + '<p class="muted">请确认清单完整，再核对未包含的设备。</p>' + notice + '</article>';
 };
 $('batchInboundOpen').onclick = () => {
   batchRows = [];
   $('batchImage').value = '';
+  $('batchPaste').value = '';
   $('batchStatus').textContent = '';
   showBatchRows();
   $('batchInbound').showModal();
+};
+$('batchParseText').onclick = () => {
+  const text = $('batchPaste').value.trim();
+  if (!text) { $('batchStatus').textContent = '请先粘贴表格文字。'; return; }
+  const lines = text.split(/\r?\n/).filter(line => line.trim());
+  const recognized = parseInboundImage(text);
+  if (!recognized.length) { $('batchStatus').textContent = '未识别到记录，请检查每行内容或手动添加。'; return; }
+  batchRows = [...readBatchRows(),...recognized];
+  showBatchRows();
+  $('batchPaste').value = '';
+  $('batchStatus').textContent = '识别到 ' + recognized.length + ' 行，未识别 ' + (lines.length - recognized.length) + ' 行。请逐行核对 IMEI、成本、编码与配置，并补充未识别的行。';
 };
 $('batchClose').onclick = () => {batchAttempt++; $('batchInbound').close();};
 $('batchInbound').addEventListener('close',() => {batchAttempt++;});
